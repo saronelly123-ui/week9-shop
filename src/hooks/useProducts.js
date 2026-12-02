@@ -20,6 +20,8 @@ export function useProducts({
     error: null,
   })
 
+  const [retryCount, setRetryCount] = useState(0)
+
   useEffect(() => {
     const controller = new AbortController()
 
@@ -59,7 +61,10 @@ export function useProducts({
           error: null,
         })
       } catch (error) {
-        if (axios.isCancel(error) || error.code === "ERR_CANCELED") {
+        if (
+          axios.isCancel(error) ||
+          error.code === "ERR_CANCELED"
+        ) {
           return
         }
 
@@ -74,7 +79,14 @@ export function useProducts({
     loadProducts()
 
     return () => controller.abort()
-  }, [category, query, limit, skip])
+  }, [category, query, limit, skip, retryCount])
 
-  return state
+  function refetch() {
+    setRetryCount((previous) => previous + 1)
+  }
+
+  return {
+    ...state,
+    refetch,
+  }
 }
