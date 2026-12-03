@@ -2,6 +2,11 @@
 import { useEffect, useState } from "react"
 import axios from "axios"
 import { ErrorBoundary } from "react-error-boundary"
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 
 import {
   fetchCategories,
@@ -53,6 +58,8 @@ function ReviewsFallback({ resetErrorBoundary }) {
 }
 
 function HomePage() {
+  const queryClient = useQueryClient()
+
   const [selectedProductId, setSelectedProductId] = useState(null)
 
   // Read initial values from URL
@@ -69,10 +76,13 @@ function HomePage() {
   const limit = 8
   const skip = (page - 1) * limit
 
-  // Fetch products
+  // React Query: fetch products
   const {
     data,
-    status,
+    isPending,
+    isFetching,
+    isError,
+    error,
     refetch,
   } = useProducts({
     category,
@@ -80,61 +90,71 @@ function HomePage() {
     skip,
   })
 
-  // Delayed loading indicator
+  const products = data?.products || []
+
+  // Delayed refreshing indicator
   const showLoadingIndicator = useDelayedFlag(
-    status === "loading",
+    isFetching && !isPending,
     300
   )
 
-  // Local products state for mutations
-  const [visibleProducts, setVisibleProducts] = useState([])
-
-  useEffect(() => {
-    setVisibleProducts(data?.products || [])
-  }, [data])
-
-  // Categories state
-  const [categories, setCategories] = useState([])
-  const [categoriesStatus, setCategoriesStatus] = useState("loading")
+  // Categories query
+  const {
+    data: categories = [],
+    isPending: categoriesPending,
+    isError: categoriesError,
+  } = useQuery({
+    queryKey: ["categories"],
+    queryFn: ({ signal }) => fetchCategories({ signal }),
+  })
 
   // Add product form state
   const [title, setTitle] = useState("")
   const [price, setPrice] = useState("")
-  const [adding, setAdding] = useState(false)
   const [mutationMessage, setMutationMessage] = useState("")
-  const [mutationError, setMutationError] = useState("")
 
-  // Delete state
-  const [deletingId, setDeletingId] = useState(null)
+  // Add product mutation
+  const addProductMutation = useMutation({
+    mutationFn: (newProduct) => createProduct(newProduct),
 
-  // Fetch categories independently
-  useEffect(() => {
-    const controller = new AbortController()
+    onSuccess: (newProduct) => {
+      const queryKey = [
+        "products",
+        { category, query: "", limit, skip },
+      ]
 
-    async function loadCategories() {
-      try {
-        const result = await fetchCategories({
-          signal: controller.signal,
-        })
+      // Update the current products cache
+      queryClient.setQueryData(queryKey, (oldData) => {
+        if (!oldData) return oldData
 
-        setCategories(result)
-        setCategoriesStatus("success")
-      } catch (error) {
-        if (
-          axios.isCancel(error) ||
-          error.code === "ERR_CANCELED"
-        ) {
-          return
+        return {
+          ...oldData,
+          products: [newProduct, ...oldData.products],
+          total: oldData.total + 1,
         }
+      })
 
-        setCategoriesStatus("error")
-      }
-    }
+      setTitle("")
+      setPrice("")
+      setMutationMessage("Product added successfully!")
 
-    loadCategories()
+      // DummyJSON does not permanently save new products
+    },
+  })
 
-    return () => controller.abort()
-  }, [])
+  // Delete product mutation
+  const deleteProductMutation = useMutation({
+    mutationFn: (id) => deleteProduct(id),
+
+    onSuccess: () => {
+      setMutationMessage("Product deleted successfully!")
+
+      // Refresh product queries after deletion
+      queryClient.invalidateQueries({
+        queryKey: ["products"],
+      })
+    },
+  })
 
   // Sync category and page with URL
   useEffect(() => {
@@ -162,64 +182,22 @@ function HomePage() {
     setSelectedProductId(null)
   }
 
-  // POST: Add product
-  async function handleAddProduct(event) {
+  // Add product handler
+  function handleAddProduct(event) {
     event.preventDefault()
 
-    setAdding(true)
     setMutationMessage("")
-    setMutationError("")
 
-    try {
-      const newProduct = await createProduct({
-        title,
-        price: Number(price),
-      })
-
-      setVisibleProducts((previous) => [
-        newProduct,
-        ...previous,
-      ])
-
-      setTitle("")
-      setPrice("")
-      setMutationMessage("Product added successfully!")
-    } catch (error) {
-      setMutationError(
-        error.response?.data?.message ||
-        "Failed to add product. Please try again."
-      )
-    } finally {
-      setAdding(false)
-    }
+    addProductMutation.mutate({
+      title,
+      price: Number(price),
+    })
   }
 
-  // DELETE: Optimistic update with rollback
-  async function handleDeleteProduct(id) {
-    const previousProducts = [...visibleProducts]
-
-    setVisibleProducts((previous) =>
-      previous.filter((product) => product.id !== id)
-    )
-
-    setDeletingId(id)
+  // Delete product handler
+  function handleDeleteProduct(id) {
     setMutationMessage("")
-    setMutationError("")
-
-    try {
-      await deleteProduct(id)
-
-      setMutationMessage("Product deleted successfully!")
-    } catch (error) {
-      setVisibleProducts(previousProducts)
-
-      setMutationError(
-        error.response?.data?.message ||
-        "Failed to delete product. Please try again."
-      )
-    } finally {
-      setDeletingId(null)
-    }
+    deleteProductMutation.mutate(id)
   }
 
   const total = data?.total || 0
@@ -227,7 +205,6 @@ function HomePage() {
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white sm:p-8">
-
       <h1 className="text-3xl font-bold text-cyan-400">
         Week 9 Mini Shop
       </h1>
@@ -278,13 +255,16 @@ function HomePage() {
 
               <button
                 type="submit"
-                disabled={adding}
+                disabled={addProductMutation.isPending}
                 className={`rounded-lg bg-cyan-500 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50 ${focusStyles}`}
               >
-                {adding ? "Adding..." : "Add Product"}
+                {addProductMutation.isPending
+                  ? "Adding..."
+                  : "Add Product"}
               </button>
             </form>
 
+            {/* Mutation success */}
             {mutationMessage && (
               <p
                 className="mt-4 text-sm text-green-400"
@@ -295,12 +275,18 @@ function HomePage() {
               </p>
             )}
 
-            {mutationError && (
-              <p
-                className="mt-4 text-sm text-red-400"
-                role="alert"
-              >
-                {mutationError}
+            {/* Mutation error */}
+            {addProductMutation.isError && (
+              <p className="mt-4 text-sm text-red-400" role="alert">
+                {addProductMutation.error?.response?.data?.message ||
+                  "Failed to add product. Please try again."}
+              </p>
+            )}
+
+            {deleteProductMutation.isError && (
+              <p className="mt-4 text-sm text-red-400" role="alert">
+                {deleteProductMutation.error?.response?.data?.message ||
+                  "Failed to delete product. Please try again."}
               </p>
             )}
           </section>
@@ -311,13 +297,13 @@ function HomePage() {
               Categories
             </h2>
 
-            {categoriesStatus === "loading" && (
+            {categoriesPending && (
               <p className="text-slate-400" role="status">
                 Loading categories...
               </p>
             )}
 
-            {categoriesStatus === "error" && (
+            {categoriesError && (
               <p className="text-red-400" role="alert">
                 Failed to load categories.
               </p>
@@ -356,7 +342,7 @@ function HomePage() {
           </section>
 
           {/* Products */}
-          <section aria-busy={status === "loading"}>
+          <section aria-busy={isPending || isFetching}>
             <div className="mb-5 flex items-center justify-between">
               <h2 className="text-xl font-semibold">
                 {category || "Featured"} Products
@@ -368,12 +354,10 @@ function HomePage() {
             </div>
 
             {/* First load skeleton */}
-            {status === "loading" && visibleProducts.length === 0 && (
-              <ProductGridSkeleton />
-            )}
+            {isPending && <ProductGridSkeleton />}
 
-            {/* Delayed refreshing indicator */}
-            {showLoadingIndicator && visibleProducts.length > 0 && (
+            {/* Refreshing indicator */}
+            {showLoadingIndicator && (
               <div
                 className="mb-5 flex items-center gap-3 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-4 py-3 text-sm text-cyan-400"
                 role="status"
@@ -391,33 +375,38 @@ function HomePage() {
             )}
 
             {/* Error state with retry */}
-            {status === "error" && (
+            {isError && (
               <ErrorState
                 title="Unable to load products"
-                message="Something went wrong while loading products. Check your connection and try again."
+                message={
+                  error?.message ||
+                  "Something went wrong while loading products. Check your connection and try again."
+                }
                 onRetry={refetch}
               />
             )}
 
             {/* Empty state */}
-            {status === "success" && visibleProducts.length === 0 && (
-              <EmptyState
-                title="No products found"
-                message="We couldn't find any products in this category. Try selecting another category."
-              />
-            )}
+            {!isPending &&
+              !isError &&
+              products.length === 0 && (
+                <EmptyState
+                  title="No products found"
+                  message="We couldn't find any products in this category. Try selecting another category."
+                />
+              )}
 
             {/* Product grid */}
-            {visibleProducts.length > 0 && status !== "error" && (
+            {!isPending && !isError && products.length > 0 && (
               <div
                 className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4"
                 aria-label="Products"
               >
-                {visibleProducts.map((product) => (
+                {products.map((product) => (
                   <article
                     key={product.id}
                     className={`rounded-xl bg-slate-800 p-4 transition-opacity ${
-                      status === "loading" ? "opacity-60" : "opacity-100"
+                      isFetching ? "opacity-60" : "opacity-100"
                     }`}
                   >
                     <img
@@ -448,10 +437,14 @@ function HomePage() {
                     <button
                       type="button"
                       onClick={() => handleDeleteProduct(product.id)}
-                      disabled={deletingId === product.id}
+                      disabled={
+                        deleteProductMutation.isPending &&
+                        deleteProductMutation.variables === product.id
+                      }
                       className={`mt-2 w-full rounded-lg bg-red-500/15 px-4 py-2 text-red-400 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${focusStyles}`}
                     >
-                      {deletingId === product.id
+                      {deleteProductMutation.isPending &&
+                      deleteProductMutation.variables === product.id
                         ? "Deleting..."
                         : "Delete Product"}
                     </button>
@@ -461,7 +454,7 @@ function HomePage() {
             )}
 
             {/* Pagination */}
-            {status === "success" && totalPages > 1 && (
+            {!isPending && !isError && totalPages > 1 && (
               <div className="mt-8 flex items-center justify-center gap-5">
                 <button
                   type="button"
