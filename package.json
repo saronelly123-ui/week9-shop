@@ -18,6 +18,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-error-boundary": "^6.1.6",
+    "react-intersection-observer": "^11.0.1",
+    "react-router-dom": "^7.18.7",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {

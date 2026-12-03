@@ -222,3 +222,341 @@ I tested the following features in the Mini Shop:
 - [x] Inspecting queries using React Query Devtools.
 - [x] Running `npm run build` successfully.
 
+## 10. Week 9 · Day 4: Three Ways to Browse 194 Products
+
+In this session, I implemented three different ways of browsing products using TanStack React Query.
+
+The three approaches are:
+
+1. Numbered Pagination
+2. Load More
+3. Infinite Scroll
+
+The goal was to understand how each approach fetches data, manages multiple pages, and improves the user experience.
+
+### 10.1 Numbered Pagination
+
+Numbered Pagination divides products into separate pages. Each page displays 12 products.
+
+**Features Implemented:**
+
+- Displays 12 products per page.
+- Uses `useQuery` to fetch products.
+- Uses `keepPreviousData` to keep previous products visible while the next page is loading.
+- Stores the current page in the URL using `useSearchParams`.
+- Supports browser Back and Forward navigation.
+- Automatically scrolls to the top when the page changes.
+- Prefetches the next page using `queryClient.prefetchQuery`.
+- Displays the product range, such as Showing 1–12 of 194.
+- Includes View Details functionality.
+
+**Important Code Concepts**
+
+Offset calculation:
+
+```jsx
+const skip = (currentPage - 1) * LIMIT
+```
+
+Query key:
+
+```jsx
+queryKey: ["products", "numbered", currentPage, LIMIT]
+```
+
+Keeping previous data:
+
+```jsx
+placeholderData: keepPreviousData
+```
+
+Calculating total pages:
+
+```jsx
+const totalPages = Math.ceil(totalProducts / LIMIT)
+```
+
+**Advantages:**
+
+- Users can navigate directly to a specific page.
+- The current page can be shared through the URL.
+- Browser Back and Forward navigation work.
+- It is suitable for large product catalogs.
+
+**Disadvantages:**
+
+- Users must click to move between pages.
+- Finding a product may require visiting several pages.
+- Changing pages can interrupt the browsing experience.
+
+### 10.2 Load More
+
+Load More displays an initial group of products and allows users to request additional products by clicking a button.
+
+**Features Implemented:**
+
+- Initially displays 12 products.
+- Loads another 12 products when the user clicks Load More.
+- Keeps previously loaded products visible.
+- Uses `useInfiniteQuery`.
+- Uses `initialPageParam` to define the initial page parameter.
+- Uses `getNextPageParam` to determine whether another page is available.
+- Displays a loading indicator while fetching more products.
+- Displays the number of loaded products.
+- Includes View Details functionality.
+- Displays a message when all products have been loaded.
+
+**Important Code Concepts**
+
+Initial page parameter:
+
+```jsx
+initialPageParam: 0
+```
+
+Fetching products:
+
+```jsx
+queryFn: ({ pageParam, signal }) =>
+  fetchProducts({
+    limit: LIMIT,
+    skip: pageParam,
+    signal,
+  })
+```
+
+Getting the next page:
+
+```jsx
+getNextPageParam: (lastPage) => {
+  const nextSkip = lastPage.skip + lastPage.limit
+
+  if (nextSkip < lastPage.total) {
+    return nextSkip
+  }
+
+  return undefined
+}
+```
+
+Combining products from all pages:
+
+```jsx
+const products =
+  data?.pages.flatMap((page) => page.products) ?? []
+```
+
+**Advantages:**
+
+- Users control when additional products are loaded.
+- Previously loaded products remain visible.
+- It is simple to understand and use.
+- It provides continuous browsing without changing pages.
+
+**Disadvantages:**
+
+- Users must repeatedly click the Load More button.
+- Finding a particular product may require scrolling through many products.
+- The page becomes longer as more products are loaded.
+
+### 10.3 Infinite Scroll
+
+Infinite Scroll automatically loads additional products when the user approaches the bottom of the page.
+
+**Features Implemented:**
+
+- Initially displays 12 products.
+- Automatically fetches more products as the user scrolls down.
+- Uses `useInfiniteQuery` to manage multiple pages.
+- Uses `useInView` from `react-intersection-observer`.
+- Uses the browser's `IntersectionObserver` API to detect when the loading sentinel becomes visible.
+- Uses `rootMargin: "200px 0px"` to start loading before the user reaches the bottom.
+- Includes a Load More button as an alternative for keyboard users.
+- Announces newly loaded products using an accessible live region.
+- Displays the number of loaded products.
+- Includes View Details functionality.
+
+**Important Code Concepts**
+
+Detecting when an element enters the visible area:
+
+```jsx
+const { ref, inView } = useInView({
+  rootMargin: "200px 0px",
+})
+```
+
+Automatically fetching the next page:
+
+```jsx
+useEffect(() => {
+  if (inView && hasNextPage && !isFetchingNextPage) {
+    fetchNextPage()
+  }
+}, [inView, hasNextPage, isFetchingNextPage, fetchNextPage])
+```
+
+Combining products:
+
+```jsx
+const products =
+  data?.pages.flatMap((page) => page.products) ?? []
+```
+
+**Advantages:**
+
+- Users do not need to click a button to load more products.
+- Browsing feels continuous.
+- It is useful for product discovery and feeds.
+
+**Disadvantages:**
+
+- Users may find it difficult to return to a particular product.
+- The page can become very long.
+- Reaching footer content may be difficult.
+- An alternative loading method is useful for accessibility.
+
+### 10.4 Comparison of the Three Approaches
+
+| Feature | Numbered Pagination | Load More | Infinite Scroll |
+|---|---|---|---|
+| Loading method | Page navigation | Button click | Automatic |
+| Products per request | 12 | 12 | 12 |
+| Previous products remain visible | No | Yes | Yes |
+| URL page navigation | Yes | No | No |
+| User interaction | Click page number | Click button | Scroll |
+| React Query hook | `useQuery` | `useInfiniteQuery` | `useInfiniteQuery` |
+| Best use case | Large catalogs | Shopping and browsing | Feeds and discovery |
+
+### 10.5 Offset-Based vs Cursor-Based Pagination
+
+**Offset-Based Pagination**
+
+Offset pagination uses `skip` and `limit` to determine which products should be returned.
+
+Example:
+
+```jsx
+const skip = (page - 1) * limit
+```
+
+With 12 products per page:
+
+- Page 1: skip = 0
+- Page 2: skip = 12
+- Page 3: skip = 24
+
+**Cursor-Based Pagination**
+
+Cursor pagination uses a value or identifier from the last fetched item to determine where the next request should begin.
+
+It can be useful when data changes frequently and stable navigation is important.
+
+**Main Differences:**
+
+- Offset pagination uses a numerical position.
+- Cursor pagination uses a reference to a particular item or position.
+- Offset pagination is simple to implement.
+- Cursor pagination can be more reliable for continuously changing datasets.
+
+In this project, I practiced offset-based pagination using the `skip` and `limit` parameters provided by DummyJSON.
+
+### 10.6 Important React Query Concepts
+
+**`useInfiniteQuery`**
+
+Manages multiple pages of data in one query.
+
+Important properties:
+
+- `data.pages`
+- `fetchNextPage`
+- `hasNextPage`
+- `isFetchingNextPage`
+- `initialPageParam`
+- `getNextPageParam`
+
+**`pageParam`**
+
+Represents the parameter used to fetch the current page. In this project, it represents the offset (`skip`).
+
+**`data.pages`**
+
+Contains the results of all successfully loaded pages.
+
+**`getNextPageParam`**
+
+Determines the parameter for the next page. Returning `undefined` means there are no more pages.
+
+**IntersectionObserver**
+
+Detects when an element enters or leaves the visible area of the screen. In this project, it detects when the user approaches the bottom of the product list.
+
+It avoids manually calculating scroll positions with a scroll event listener.
+
+### 10.7 Mobile Responsiveness Testing
+
+The three browsing approaches should be tested using a phone-sized viewport.
+
+Responsive grid implementation:
+
+```jsx
+className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+```
+
+Expected mobile behavior:
+
+- **Numbered Pagination:** Products should appear in one column, and pagination controls should remain accessible.
+- **Load More:** The button should be easy to tap, and products should remain visible as more are loaded.
+- **Infinite Scroll:** Products should load automatically while scrolling, without horizontal scrolling.
+
+Mobile testing observations should be recorded after testing the three approaches using the browser's device toolbar.
+
+### 10.8 Practical Results and Testing
+
+The application successfully implemented all three product browsing approaches.
+
+- [x] Numbered Pagination displays products in groups of 12.
+- [x] The current page is stored in the URL.
+- [x] Browser Back navigation works.
+- [x] Previous data remains visible using `keepPreviousData`.
+- [x] The next page is prefetched.
+- [x] Load More adds products without removing previously loaded products.
+- [x] Infinite Scroll automatically loads additional products.
+- [x] Infinite Scroll successfully loads all 194 products.
+- [x] View Details works in all three browsing approaches.
+- [x] A keyboard-friendly Load More button is available in Infinite Scroll.
+- [x] Accessible live announcements are implemented.
+- [x] React Query Devtools displays the different query cache entries.
+- [x] `npm run build` completes successfully.
+
+**Production Build Verification**
+
+The production build was tested successfully after implementing the three approaches.
+
+```bash
+npm run build
+```
+
+Numbered Pagination build:
+
+```text
+✓ 2335 modules transformed.
+✓ built successfully
+```
+
+Load More build:
+
+```text
+✓ 2335 modules transformed.
+✓ built successfully
+```
+
+Infinite Scroll build:
+
+```text
+✓ 2336 modules transformed.
+✓ built successfully
+```
+
+The application successfully fetched and displayed all 194 products using Infinite Scroll.
