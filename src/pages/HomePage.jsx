@@ -16,6 +16,7 @@ import {
 
 import { useProducts } from "../hooks/useProducts"
 import { useDelayedFlag } from "../hooks/useDelayedFlag"
+import { useFavoriteMutation } from "../hooks/useFavoriteMutation"
 
 import { categoriesOptions } from "../queries/categoryQueries"
 import { queryKeys } from "../queries/queryKeys"
@@ -65,7 +66,6 @@ function HomePage() {
   const queryClient = useQueryClient()
 
   const [selectedProductId, setSelectedProductId] = useState(null)
-
   const [mutationMessage, setMutationMessage] = useState("")
 
   // Favorites query
@@ -84,6 +84,9 @@ function HomePage() {
 
     staleTime: Infinity,
   })
+
+  // Optimistic favorite mutation
+  const favoriteMutation = useFavoriteMutation()
 
   // Read initial values from URL
   const [category, setCategory] = useState(
@@ -131,77 +134,6 @@ function HomePage() {
   // Add product form state
   const [title, setTitle] = useState("")
   const [price, setPrice] = useState("")
-
-  // Optimistic favorite mutation
-  const favoriteMutation = useMutation({
-    mutationFn: async (product) => {
-      if (!navigator.onLine) {
-        throw new Error(
-          "You are offline. Please check your connection."
-        )
-      }
-
-      const currentFavorites =
-        queryClient.getQueryData(["favorites"]) || []
-
-      const isFavorite = currentFavorites.some(
-        (item) => item.id === product.id
-      )
-
-      const updatedFavorites = isFavorite
-        ? currentFavorites.filter(
-            (item) => item.id !== product.id
-          )
-        : [...currentFavorites, product]
-
-      // Save favorites in localStorage
-      localStorage.setItem(
-        "favorite-products",
-        JSON.stringify(updatedFavorites)
-      )
-
-      return updatedFavorites
-    },
-
-    onMutate: async (product) => {
-      await queryClient.cancelQueries({
-        queryKey: ["favorites"],
-      })
-
-      const previousFavorites =
-        queryClient.getQueryData(["favorites"]) || []
-
-      const isFavorite = previousFavorites.some(
-        (item) => item.id === product.id
-      )
-
-      // Optimistic update
-      queryClient.setQueryData(
-        ["favorites"],
-        isFavorite
-          ? previousFavorites.filter(
-              (item) => item.id !== product.id
-            )
-          : [...previousFavorites, product]
-      )
-
-      return { previousFavorites }
-    },
-
-    onError: (error, product, context) => {
-      // Rollback if mutation fails
-      queryClient.setQueryData(
-        ["favorites"],
-        context?.previousFavorites || []
-      )
-
-      setMutationMessage(error.message)
-    },
-
-    onSuccess: () => {
-      setMutationMessage("")
-    },
-  })
 
   // Toggle favorite
   function handleToggleFavorite(product) {
@@ -374,7 +306,7 @@ function HomePage() {
               </p>
             )}
 
-            {/* Mutation errors */}
+            {/* Add product errors */}
             {addProductMutation.isError && (
               <p className="mt-4 text-sm text-red-400" role="alert">
                 {addProductMutation.error?.response?.data?.message ||
@@ -382,6 +314,7 @@ function HomePage() {
               </p>
             )}
 
+            {/* Delete product errors */}
             {deleteProductMutation.isError && (
               <p className="mt-4 text-sm text-red-400" role="alert">
                 {deleteProductMutation.error?.response?.data?.message ||
@@ -465,7 +398,8 @@ function HomePage() {
             {/* Favorite mutation error */}
             {favoriteMutation.isError && (
               <p className="mb-4 text-sm text-red-400" role="alert">
-                {mutationMessage || "Failed to update favorite."}
+                {favoriteMutation.error?.message ||
+                  "Failed to update favorite."}
               </p>
             )}
 
@@ -534,13 +468,14 @@ function HomePage() {
                       <button
                         type="button"
                         onClick={() => handleToggleFavorite(product)}
+                        disabled={favoriteMutation.isPending}
                         aria-label={
                           isFavorite
                             ? `Remove ${product.title} from favorites`
                             : `Add ${product.title} to favorites`
                         }
                         aria-pressed={isFavorite}
-                        className={`absolute right-7 top-7 z-10 rounded-full bg-slate-950/80 p-3 transition hover:scale-110 ${focusStyles}`}
+                        className={`absolute right-7 top-7 z-10 rounded-full bg-slate-950/80 p-3 transition hover:scale-110 disabled:cursor-not-allowed disabled:opacity-50 ${focusStyles}`}
                       >
                         <Heart
                           size={22}

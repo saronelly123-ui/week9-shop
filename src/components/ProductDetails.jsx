@@ -1,12 +1,9 @@
 
 import { ArrowLeft, Star, Heart } from "lucide-react"
-import {
-  useQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 
 import { useProduct } from "../hooks/useProduct"
+import { useFavoriteMutation } from "../hooks/useFavoriteMutation"
 import { relatedProductsOptions } from "../queries/productQueries"
 
 import ProductDetailsSkeleton from "./ProductDetailsSkeleton"
@@ -16,8 +13,6 @@ const focusStyles =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
 
 function ProductDetails({ id, onBack }) {
-  const queryClient = useQueryClient()
-
   // Get saved favorites
   const { data: favorites = [] } = useQuery({
     queryKey: ["favorites"],
@@ -52,79 +47,8 @@ function ProductDetails({ id, onBack }) {
     enabled: Boolean(product?.category),
   })
 
-  // Optimistic favorite mutation
-  const favoriteMutation = useMutation({
-    mutationFn: async (updatedFavorites) => {
-      if (!navigator.onLine) {
-        throw new Error(
-          "You are offline. Please check your connection."
-        )
-      }
-
-      localStorage.setItem(
-        "favorite-products",
-        JSON.stringify(updatedFavorites)
-      )
-
-      return updatedFavorites
-    },
-
-    onMutate: async () => {
-      await queryClient.cancelQueries({
-        queryKey: ["favorites"],
-      })
-
-      const previousFavorites =
-        queryClient.getQueryData(["favorites"]) || []
-
-      const alreadyFavorite = previousFavorites.some(
-        (item) => item.id === product.id
-      )
-
-      const updatedFavorites = alreadyFavorite
-        ? previousFavorites.filter(
-            (item) => item.id !== product.id
-          )
-        : [...previousFavorites, product]
-
-      // Update cache immediately
-      queryClient.setQueryData(
-        ["favorites"],
-        updatedFavorites
-      )
-
-      return {
-        previousFavorites,
-        updatedFavorites,
-      }
-    },
-
-    onSuccess: (updatedFavorites) => {
-      queryClient.setQueryData(
-        ["favorites"],
-        updatedFavorites
-      )
-    },
-
-    onError: (error, variables, context) => {
-      const previousFavorites =
-        context?.previousFavorites || []
-
-      // Rollback cache
-      queryClient.setQueryData(
-        ["favorites"],
-        previousFavorites
-      )
-
-      // Rollback localStorage
-      localStorage.setItem(
-        "favorite-products",
-        JSON.stringify(previousFavorites)
-      )
-
-      console.error("Favorite update failed:", error)
-    },
-  })
+  // Reuse the shared optimistic favorite mutation
+  const favoriteMutation = useFavoriteMutation()
 
   const isFavorite = favorites.some(
     (item) => item.id === Number(id)
@@ -230,7 +154,7 @@ function ProductDetails({ id, onBack }) {
           {/* Favorite button */}
           <button
             type="button"
-            onClick={() => favoriteMutation.mutate()}
+            onClick={() => favoriteMutation.mutate(product)}
             aria-pressed={isFavorite}
             disabled={favoriteMutation.isPending}
             className={`mt-6 flex items-center justify-center gap-3 rounded-lg px-5 py-3 font-semibold transition disabled:opacity-50 ${focusStyles}`}

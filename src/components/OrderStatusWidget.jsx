@@ -38,6 +38,7 @@ function OrderStatusWidget() {
   } = useQuery({
     queryKey: ["order-status", ORDER_ID],
     queryFn: fetchOrderStatus,
+    refetchOnWindowFocus: false,
 
     staleTime: 0,
     gcTime: 1000 * 60,
