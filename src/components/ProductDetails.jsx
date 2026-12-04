@@ -1,15 +1,39 @@
 
-import { ArrowLeft, Star } from "lucide-react"
-import { useQuery } from "@tanstack/react-query"
+import { ArrowLeft, Star, Heart } from "lucide-react"
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query"
 
 import { useProduct } from "../hooks/useProduct"
-import { fetchProductsByCategory } from "../api/products"
+import { relatedProductsOptions } from "../queries/productQueries"
 
 import ProductDetailsSkeleton from "./ProductDetailsSkeleton"
 
-function ProductDetails({ id, onBack }) {
-  console.log("Selected product ID:", id)
+// Reusable focus styles
+const focusStyles =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
 
+function ProductDetails({ id, onBack }) {
+  const queryClient = useQueryClient()
+
+  // Get saved favorites
+  const { data: favorites = [] } = useQuery({
+    queryKey: ["favorites"],
+    queryFn: () => {
+      try {
+        return JSON.parse(
+          localStorage.getItem("favorite-products") || "[]"
+        )
+      } catch {
+        return []
+      }
+    },
+    staleTime: Infinity,
+  })
+
+  // Fetch product details
   const {
     data: product,
     isPending,
@@ -18,31 +42,102 @@ function ProductDetails({ id, onBack }) {
     refetch,
   } = useProduct(id)
 
-  // Dependent Query
+  // Fetch related products
   const {
     data: moreProducts,
     isPending: moreProductsPending,
     isError: moreProductsError,
   } = useQuery({
-    queryKey: ["products", "category", product?.category],
-
-    queryFn: ({ signal }) =>
-      fetchProductsByCategory(product.category, {
-        limit: 4,
-        skip: 0,
-        signal,
-      }),
-
+    ...relatedProductsOptions(product?.category),
     enabled: Boolean(product?.category),
   })
+
+  // Optimistic favorite mutation
+  const favoriteMutation = useMutation({
+    mutationFn: async (updatedFavorites) => {
+      if (!navigator.onLine) {
+        throw new Error(
+          "You are offline. Please check your connection."
+        )
+      }
+
+      localStorage.setItem(
+        "favorite-products",
+        JSON.stringify(updatedFavorites)
+      )
+
+      return updatedFavorites
+    },
+
+    onMutate: async () => {
+      await queryClient.cancelQueries({
+        queryKey: ["favorites"],
+      })
+
+      const previousFavorites =
+        queryClient.getQueryData(["favorites"]) || []
+
+      const alreadyFavorite = previousFavorites.some(
+        (item) => item.id === product.id
+      )
+
+      const updatedFavorites = alreadyFavorite
+        ? previousFavorites.filter(
+            (item) => item.id !== product.id
+          )
+        : [...previousFavorites, product]
+
+      // Update cache immediately
+      queryClient.setQueryData(
+        ["favorites"],
+        updatedFavorites
+      )
+
+      return {
+        previousFavorites,
+        updatedFavorites,
+      }
+    },
+
+    onSuccess: (updatedFavorites) => {
+      queryClient.setQueryData(
+        ["favorites"],
+        updatedFavorites
+      )
+    },
+
+    onError: (error, variables, context) => {
+      const previousFavorites =
+        context?.previousFavorites || []
+
+      // Rollback cache
+      queryClient.setQueryData(
+        ["favorites"],
+        previousFavorites
+      )
+
+      // Rollback localStorage
+      localStorage.setItem(
+        "favorite-products",
+        JSON.stringify(previousFavorites)
+      )
+
+      console.error("Favorite update failed:", error)
+    },
+  })
+
+  const isFavorite = favorites.some(
+    (item) => item.id === Number(id)
+  )
 
   // Loading state
   if (isPending) {
     return (
       <section className="mt-8">
         <button
+          type="button"
           onClick={onBack}
-          className="mb-6 flex items-center gap-2 text-cyan-400 hover:text-cyan-300"
+          className={`mb-6 flex items-center gap-2 text-cyan-400 hover:text-cyan-300 ${focusStyles}`}
         >
           <ArrowLeft size={18} />
           Back to products
@@ -62,15 +157,17 @@ function ProductDetails({ id, onBack }) {
         </p>
 
         <button
-          onClick={refetch}
-          className="mt-5 rounded-lg bg-cyan-500 px-4 py-2 text-slate-950"
+          type="button"
+          onClick={() => refetch()}
+          className={`mt-5 rounded-lg bg-cyan-500 px-4 py-2 text-slate-950 ${focusStyles}`}
         >
           Try Again
         </button>
 
         <button
+          type="button"
           onClick={onBack}
-          className="ml-4 mt-5 text-cyan-400"
+          className={`ml-4 mt-5 text-cyan-400 ${focusStyles}`}
         >
           Back to products
         </button>
@@ -82,9 +179,11 @@ function ProductDetails({ id, onBack }) {
 
   return (
     <section className="mt-8">
+      {/* Back button */}
       <button
+        type="button"
         onClick={onBack}
-        className="mb-6 flex items-center gap-2 text-cyan-400 hover:text-cyan-300"
+        className={`mb-6 flex items-center gap-2 text-cyan-400 hover:text-cyan-300 ${focusStyles}`}
       >
         <ArrowLeft size={18} />
         Back to products
@@ -127,6 +226,36 @@ function ProductDetails({ id, onBack }) {
           <p className="mt-2 text-sm text-slate-400">
             Stock: {product.stock ?? "Not specified"}
           </p>
+
+          {/* Favorite button */}
+          <button
+            type="button"
+            onClick={() => favoriteMutation.mutate()}
+            aria-pressed={isFavorite}
+            disabled={favoriteMutation.isPending}
+            className={`mt-6 flex items-center justify-center gap-3 rounded-lg px-5 py-3 font-semibold transition disabled:opacity-50 ${focusStyles}`}
+          >
+            <Heart
+              size={22}
+              fill={isFavorite ? "currentColor" : "none"}
+              className={
+                isFavorite ? "text-red-500" : "text-white"
+              }
+            />
+
+            {favoriteMutation.isPending
+              ? "Updating..."
+              : isFavorite
+                ? "Remove from Favorites"
+                : "Add to Favorites"}
+          </button>
+
+          {favoriteMutation.isError && (
+            <p className="mt-3 text-sm text-red-400" role="alert">
+              {favoriteMutation.error?.message ||
+                "Failed to update favorite."}
+            </p>
+          )}
         </div>
       </div>
 

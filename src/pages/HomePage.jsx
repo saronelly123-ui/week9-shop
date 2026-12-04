@@ -1,7 +1,8 @@
 
 import { useEffect, useState } from "react"
-import axios from "axios"
 import { ErrorBoundary } from "react-error-boundary"
+import { Heart } from "lucide-react"
+
 import {
   useMutation,
   useQuery,
@@ -9,7 +10,6 @@ import {
 } from "@tanstack/react-query"
 
 import {
-  fetchCategories,
   createProduct,
   deleteProduct,
 } from "../api/products"
@@ -17,12 +17,16 @@ import {
 import { useProducts } from "../hooks/useProducts"
 import { useDelayedFlag } from "../hooks/useDelayedFlag"
 
+import { categoriesOptions } from "../queries/categoryQueries"
+import { queryKeys } from "../queries/queryKeys"
+
 import ProductGridSkeleton from "../components/ProductGridSkeleton"
 import ProductDetails from "../components/ProductDetails"
 import ErrorState from "../components/ErrorState"
 import EmptyState from "../components/EmptyState"
 import EmptyStateExamples from "../components/EmptyStateExamples"
 import ReviewsWidget from "../components/ReviewsWidget"
+import OrderStatusWidget from "../components/OrderStatusWidget"
 
 // Shared keyboard focus styles
 const focusStyles =
@@ -61,6 +65,25 @@ function HomePage() {
   const queryClient = useQueryClient()
 
   const [selectedProductId, setSelectedProductId] = useState(null)
+
+  const [mutationMessage, setMutationMessage] = useState("")
+
+  // Favorites query
+  const { data: favorites = [] } = useQuery({
+    queryKey: ["favorites"],
+
+    queryFn: () => {
+      try {
+        return JSON.parse(
+          localStorage.getItem("favorite-products") || "[]"
+        )
+      } catch {
+        return []
+      }
+    },
+
+    staleTime: Infinity,
+  })
 
   // Read initial values from URL
   const [category, setCategory] = useState(
@@ -103,27 +126,101 @@ function HomePage() {
     data: categories = [],
     isPending: categoriesPending,
     isError: categoriesError,
-  } = useQuery({
-    queryKey: ["categories"],
-    queryFn: ({ signal }) => fetchCategories({ signal }),
-  })
+  } = useQuery(categoriesOptions())
 
   // Add product form state
   const [title, setTitle] = useState("")
   const [price, setPrice] = useState("")
-  const [mutationMessage, setMutationMessage] = useState("")
+
+  // Optimistic favorite mutation
+  const favoriteMutation = useMutation({
+    mutationFn: async (product) => {
+      if (!navigator.onLine) {
+        throw new Error(
+          "You are offline. Please check your connection."
+        )
+      }
+
+      const currentFavorites =
+        queryClient.getQueryData(["favorites"]) || []
+
+      const isFavorite = currentFavorites.some(
+        (item) => item.id === product.id
+      )
+
+      const updatedFavorites = isFavorite
+        ? currentFavorites.filter(
+            (item) => item.id !== product.id
+          )
+        : [...currentFavorites, product]
+
+      // Save favorites in localStorage
+      localStorage.setItem(
+        "favorite-products",
+        JSON.stringify(updatedFavorites)
+      )
+
+      return updatedFavorites
+    },
+
+    onMutate: async (product) => {
+      await queryClient.cancelQueries({
+        queryKey: ["favorites"],
+      })
+
+      const previousFavorites =
+        queryClient.getQueryData(["favorites"]) || []
+
+      const isFavorite = previousFavorites.some(
+        (item) => item.id === product.id
+      )
+
+      // Optimistic update
+      queryClient.setQueryData(
+        ["favorites"],
+        isFavorite
+          ? previousFavorites.filter(
+              (item) => item.id !== product.id
+            )
+          : [...previousFavorites, product]
+      )
+
+      return { previousFavorites }
+    },
+
+    onError: (error, product, context) => {
+      // Rollback if mutation fails
+      queryClient.setQueryData(
+        ["favorites"],
+        context?.previousFavorites || []
+      )
+
+      setMutationMessage(error.message)
+    },
+
+    onSuccess: () => {
+      setMutationMessage("")
+    },
+  })
+
+  // Toggle favorite
+  function handleToggleFavorite(product) {
+    setMutationMessage("")
+    favoriteMutation.mutate(product)
+  }
 
   // Add product mutation
   const addProductMutation = useMutation({
     mutationFn: (newProduct) => createProduct(newProduct),
 
     onSuccess: (newProduct) => {
-      const queryKey = [
-        "products",
-        { category, query: "", limit, skip },
-      ]
+      const queryKey = queryKeys.products.list({
+        category,
+        query: "",
+        limit,
+        skip,
+      })
 
-      // Update the current products cache
       queryClient.setQueryData(queryKey, (oldData) => {
         if (!oldData) return oldData
 
@@ -137,8 +234,6 @@ function HomePage() {
       setTitle("")
       setPrice("")
       setMutationMessage("Product added successfully!")
-
-      // DummyJSON does not permanently save new products
     },
   })
 
@@ -149,9 +244,8 @@ function HomePage() {
     onSuccess: () => {
       setMutationMessage("Product deleted successfully!")
 
-      // Refresh product queries after deletion
       queryClient.invalidateQueries({
-        queryKey: ["products"],
+        queryKey: queryKeys.products.all,
       })
     },
   })
@@ -221,6 +315,11 @@ function HomePage() {
         />
       ) : (
         <>
+          {/* Order Status Polling Widget */}
+          <div className="mb-10">
+            <OrderStatusWidget />
+          </div>
+
           {/* Add Product Form */}
           <section className="mb-10 rounded-xl bg-slate-800 p-6">
             <h2 className="mb-5 text-xl font-semibold">
@@ -275,7 +374,7 @@ function HomePage() {
               </p>
             )}
 
-            {/* Mutation error */}
+            {/* Mutation errors */}
             {addProductMutation.isError && (
               <p className="mt-4 text-sm text-red-400" role="alert">
                 {addProductMutation.error?.response?.data?.message ||
@@ -353,6 +452,23 @@ function HomePage() {
               </span>
             </div>
 
+            {/* Favorites count */}
+            <p className="mb-4 text-sm text-slate-400">
+              <Heart
+                size={16}
+                className="mr-1 inline text-red-500"
+                fill="currentColor"
+              />
+              {favorites.length} Favorite Products
+            </p>
+
+            {/* Favorite mutation error */}
+            {favoriteMutation.isError && (
+              <p className="mb-4 text-sm text-red-400" role="alert">
+                {mutationMessage || "Failed to update favorite."}
+              </p>
+            )}
+
             {/* First load skeleton */}
             {isPending && <ProductGridSkeleton />}
 
@@ -402,54 +518,91 @@ function HomePage() {
                 className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4"
                 aria-label="Products"
               >
-                {products.map((product) => (
-                  <article
-                    key={product.id}
-                    className={`rounded-xl bg-slate-800 p-4 transition-opacity ${
-                      isFetching ? "opacity-60" : "opacity-100"
-                    }`}
-                  >
-                    <img
-                      src={
-                        product.thumbnail ||
-                        "https://placehold.co/400x300?text=New+Product"
-                      }
-                      alt={product.title}
-                      className="mb-4 h-44 w-full rounded-lg bg-white object-contain"
-                    />
+                {products.map((product) => {
+                  const isFavorite = favorites.some(
+                    (item) => item.id === product.id
+                  )
 
-                    <h3 className="font-semibold">
-                      {product.title}
-                    </h3>
-
-                    <p className="mt-2 text-cyan-400">
-                      ${product.price}
-                    </p>
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProductId(product.id)}
-                      className={`mt-4 w-full rounded-lg bg-cyan-500 px-4 py-2 font-semibold text-slate-950 hover:bg-cyan-400 ${focusStyles}`}
+                  return (
+                    <article
+                      key={product.id}
+                      className={`relative rounded-xl bg-slate-800 p-4 transition-opacity ${
+                        isFetching ? "opacity-60" : "opacity-100"
+                      }`}
                     >
-                      View Details
-                    </button>
+                      {/* Favorite Heart Button */}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavorite(product)}
+                        aria-label={
+                          isFavorite
+                            ? `Remove ${product.title} from favorites`
+                            : `Add ${product.title} to favorites`
+                        }
+                        aria-pressed={isFavorite}
+                        className={`absolute right-7 top-7 z-10 rounded-full bg-slate-950/80 p-3 transition hover:scale-110 ${focusStyles}`}
+                      >
+                        <Heart
+                          size={22}
+                          fill={isFavorite ? "currentColor" : "none"}
+                          className={
+                            isFavorite
+                              ? "text-red-500"
+                              : "text-white"
+                          }
+                        />
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProduct(product.id)}
-                      disabled={
-                        deleteProductMutation.isPending &&
+                      {/* Product Image */}
+                      <img
+                        src={
+                          product.thumbnail ||
+                          "https://placehold.co/400x300?text=New+Product"
+                        }
+                        alt={product.title}
+                        className="mb-4 h-44 w-full rounded-lg bg-white object-contain"
+                      />
+
+                      {/* Product Information */}
+                      <h3 className="font-semibold">
+                        {product.title}
+                      </h3>
+
+                      <p className="mt-2 text-cyan-400">
+                        ${product.price}
+                      </p>
+
+                      {/* View Details */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedProductId(product.id)
+                        }
+                        className={`mt-4 w-full rounded-lg bg-cyan-500 px-4 py-2 font-semibold text-slate-950 hover:bg-cyan-400 ${focusStyles}`}
+                      >
+                        View Details
+                      </button>
+
+                      {/* Delete Product */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDeleteProduct(product.id)
+                        }
+                        disabled={
+                          deleteProductMutation.isPending &&
+                          deleteProductMutation.variables === product.id
+                        }
+                        className={`mt-2 w-full rounded-lg bg-red-500/15 px-4 py-2 text-red-400 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${focusStyles}`}
+                      >
+                        {deleteProductMutation.isPending &&
                         deleteProductMutation.variables === product.id
-                      }
-                      className={`mt-2 w-full rounded-lg bg-red-500/15 px-4 py-2 text-red-400 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${focusStyles}`}
-                    >
-                      {deleteProductMutation.isPending &&
-                      deleteProductMutation.variables === product.id
-                        ? "Deleting..."
-                        : "Delete Product"}
-                    </button>
-                  </article>
-                ))}
+                          ? "Deleting..."
+                          : "Delete Product"}
+                      </button>
+                    </article>
+                  )
+                })}
               </div>
             )}
 

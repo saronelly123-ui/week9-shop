@@ -7,7 +7,8 @@ import {
 } from "@tanstack/react-query"
 import { useSearchParams } from "react-router-dom"
 
-import { fetchProducts } from "../api/products"
+import { numberedProductsOptions } from "../queries/productQueries"
+
 import Pagination from "../components/Pagination"
 import ProductDetails from "../components/ProductDetails"
 
@@ -29,7 +30,7 @@ function NumberedPagination() {
 
   const skip = (currentPage - 1) * LIMIT
 
-  // Fetch products for the selected page
+  // Fetch products using shared query options
   const {
     data,
     isPending,
@@ -38,15 +39,7 @@ function NumberedPagination() {
     isFetching,
     isPlaceholderData,
   } = useQuery({
-    queryKey: ["products", "numbered", currentPage, LIMIT],
-
-    queryFn: ({ signal }) =>
-      fetchProducts({
-        limit: LIMIT,
-        skip,
-        signal,
-      }),
-
+    ...numberedProductsOptions(currentPage, LIMIT),
     placeholderData: keepPreviousData,
   })
 
@@ -68,16 +61,9 @@ function NumberedPagination() {
     const nextPage = currentPage + 1
 
     if (nextPage <= totalPages) {
-      queryClient.prefetchQuery({
-        queryKey: ["products", "numbered", nextPage, LIMIT],
-
-        queryFn: ({ signal }) =>
-          fetchProducts({
-            limit: LIMIT,
-            skip: (nextPage - 1) * LIMIT,
-            signal,
-          }),
-      })
+      queryClient.prefetchQuery(
+        numberedProductsOptions(nextPage, LIMIT)
+      )
     }
   }, [
     data,
@@ -214,7 +200,6 @@ function NumberedPagination() {
                     </span>
                   </div>
 
-                  {/* View Details Button */}
                   <button
                     onClick={() => setSelectedProductId(product.id)}
                     className="mt-4 w-full rounded-lg bg-cyan-400 px-4 py-2 font-semibold text-slate-950 transition hover:bg-cyan-300"

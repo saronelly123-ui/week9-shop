@@ -3,10 +3,8 @@ import { useEffect, useRef, useState } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { useInView } from "react-intersection-observer"
 
-import { fetchProducts } from "../api/products"
+import { infiniteScrollProductsOptions } from "../queries/infiniteProductQueries"
 import ProductDetails from "../components/ProductDetails"
-
-const LIMIT = 12
 
 function InfiniteScroll() {
   const [selectedProductId, setSelectedProductId] = useState(null)
@@ -27,28 +25,7 @@ function InfiniteScroll() {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useInfiniteQuery({
-    queryKey: ["products", "infinite-scroll"],
-
-    initialPageParam: 0,
-
-    queryFn: ({ pageParam, signal }) =>
-      fetchProducts({
-        limit: LIMIT,
-        skip: pageParam,
-        signal,
-      }),
-
-    getNextPageParam: (lastPage) => {
-      const nextSkip = lastPage.skip + lastPage.limit
-
-      if (nextSkip < lastPage.total) {
-        return nextSkip
-      }
-
-      return undefined
-    },
-  })
+  } = useInfiniteQuery(infiniteScrollProductsOptions())
 
   // Load another page automatically when the sentinel is visible
   useEffect(() => {
@@ -126,7 +103,7 @@ function InfiniteScroll() {
       {/* Initial loading */}
       {isPending && (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {Array.from({ length: LIMIT }).map((_, index) => (
+          {Array.from({ length: 12 }).map((_, index) => (
             <div
               key={index}
               className="animate-pulse overflow-hidden rounded-xl border border-slate-800 bg-slate-900"
